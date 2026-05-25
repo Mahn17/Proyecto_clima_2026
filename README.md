@@ -1,4 +1,4 @@
 - Es necesario habilitar el puerto 5000
 - Tener python
-- Instalar dependencias para el servidor: pip install flask
+- Instalar dependencias para el servidor: pip install flask, pytz
 - El proyecto se hizo y esta probado con esp8266 esp-01 y arduino uno
