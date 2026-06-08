@@ -108,10 +108,16 @@ void loop() {
 
       if(linea.startsWith("T:")){
         String datos = "dato=" + linea;
+        
         int httpCode = http.POST(datos);
         if (httpCode > 0) {
-          Serial.println("Datos enviados");
-          Serial.println("código: " + String(httpCode));
+          // Extraemos la respuesta del servidor Python
+          String payload = http.getString(); 
+          
+          // Enviamos la respuesta al Arduino por Serial
+          if(payload.length() > 0) {
+            Serial.println(payload);
+          }
   
           digitalWrite(LED_BUILTIN, LOW);  // Enciende LED
           delay(300);

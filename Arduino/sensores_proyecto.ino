@@ -7,14 +7,26 @@
 
 static const int DHT_SENSOR_PIN = 2;
 DHT_nonblocking dht_sensor( DHT_SENSOR_PIN, DHT_SENSOR_TYPE );
-int pinLluvia=A0;
-int valorLluvia=0;
+int pinHumedadSuelo = A0;
+int pinNivelAgua = A1;
+int valorSuelo = 0;
+int valorNivel = 0;
+
+int pinBomba = 3;     // Pin para el relay de la bomba
+int pinValvula = 4;   // Pin para el relay de la electrovalvula
 
 LiquidCrystal lcd(7,8,9,10,11,12);
 
 void setup( )
 {
   Serial.begin( 9600);
+
+  pinMode(pinBomba, OUTPUT);
+  digitalWrite(pinBomba, LOW);
+
+  pinMode(pinValvula, OUTPUT);
+  digitalWrite(pinValvula, LOW);
+
   lcd.begin(16,2);
   //lcd.setCursor(0,0);
   lcd.print("Iniciando...");
@@ -42,7 +54,8 @@ void loop( )
 {
   float temperature;
   float humidity;
-  valorLluvia=analogRead(pinLluvia);
+  valorSuelo = analogRead(pinHumedadSuelo);
+  valorNivel = analogRead(pinNivelAgua);
   
   if( measure_environment( &temperature, &humidity ) == true )
   {
@@ -50,8 +63,10 @@ void loop( )
     Serial.print( temperature, 1 );
     Serial.print( ", H:" );//%
     Serial.print( humidity, 1 );
-    Serial.print( ", LLuvia:" );
-    Serial.println(valorLluvia);
+    Serial.print( ", Suelo:" );
+    Serial.print(valorSuelo);
+    Serial.print( ", Nivel:" );
+    Serial.println(valorNivel);
 
     lcd.clear();
     lcd.setCursor(0, 0);
@@ -62,14 +77,31 @@ void loop( )
     lcd.print("%");
 
     lcd.setCursor(0, 1);
-    lcd.print("Lluvia:");
-    lcd.print(valorLluvia);
+    lcd.print("Su:"); lcd.print(valorSuelo);
+    lcd.print(" Nv:"); lcd.print(valorNivel);
     
   }
   if (Serial.available()) {
     String linea = Serial.readStringUntil('\n');  // Recibe línea de Arduino
-    Serial.println(linea);
-
+    linea.trim(); // Elimina espacios en blanco al inicio y al final
+    // Evaluar la instrucción del servidor
+    if (linea == "ENCENDER_RIEGO") { 
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Regando...");
+      
+      digitalWrite(pinValvula, HIGH); // 1. Abre la valvula
+      delay(500);                     // Espera medio segundo
+      digitalWrite(pinBomba, HIGH);   // 2. Enciende la bomba
+      
+      delay(3000);                    // Tiempo de riego (ej. 3 segundos)
+      
+      digitalWrite(pinBomba, LOW);    // 3. Apaga la bomba
+      delay(500);
+      digitalWrite(pinValvula, LOW);  // 4. Cierra la valvula
+      
+      lcd.clear();
+    }
   }
   //valorLluvia=analogRead(pinLluvia);
   //Serial.println(valorLluvia);

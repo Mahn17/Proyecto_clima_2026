@@ -45,7 +45,14 @@
 </style>
 <h1>Dashboard de Sensores</h1>
 <p>Última actualización: {{ ultima_actualizacion }}</p>
-
+<div style="text-align: center; margin-bottom: 20px;">
+  <button id="btnActivarBomba" style="padding: 10px 20px; font-size: 16px; background-color: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer;">
+    Activar Bomba Manualmente
+  </button>
+</div>
+<div id="alerta-agua" style="display: none; background-color: #f8d7da; color: #721c24; padding: 15px; margin-bottom: 20px; border: 1px solid #f5c6cb; border-radius: 5px; text-align: center;">
+  <strong>Alerta Critica:</strong> El nivel de agua es muy bajo. Llene el contenedor de inmediato. El riego automatico ha sido suspendido.
+</div>
 <div class="chart-container">
   <div class="chart">
     <h2>Temperatura (°C)</h2>
@@ -58,8 +65,8 @@
 </div>
 <div class="chart-container">
   <div class="chart-centered">
-    <h2>Lluvia (valor analógico)</h2>
-    <canvas id="lluviaChart"></canvas>
+    <h2>Humedad del Suelo</h2>
+    <canvas id="sueloChart"></canvas>
   </div>
 </div>
 
@@ -71,32 +78,18 @@
         <th>Fecha</th>
         <th>Temperatura (°C)</th>
         <th>Humedad (%)</th>
-        <th>Lluvia</th>
+        <th>Humedad del Suelo</th>
         <!-- <th>Estado</th> -->
       </tr>
     </thead>
     <tbody>
-      {% for f, t, h, l in tabla %}
+      {% for f, t, h, s, n in tabla %}
       <tr>
         <td>{{ f }}</td>
         <td>{{ t }}</td>
         <td>{{ h }}</td>
-        <td>{{ l }} {% if l > 600 %}
-          Sin lluvia
-          {% elif l > 300 %}
-          Lluvia ligera
-          {% else %}
-          Lluvia intensa
-          {% endif %}</td>
-        <!-- <td>
-            {% if l > 600 %}
-              Sin lluvia
-            {% elif l > 300 %}
-              Lluvia ligera
-            {% else %}
-              Lluvia intensa
-            {% endif %}
-          </td> -->
+        <td>{{ s }} </td>
+
       </tr>
       {% endfor %}
     </tbody>
@@ -146,12 +139,12 @@
     options: { responsive: true, maintainAspectRatio: false }
   });
 
-  const lluviaChart = new Chart(document.getElementById('lluviaChart'), {
+  const sueloChart = new Chart(document.getElementById('sueloChart'), {
     type: 'line',
     data: {
       labels: [],
       datasets: [{
-        label: 'Lluvia',
+        label: 'Humedad del Suelo',
         data: [],
         borderColor: 'green',
         fill: false
@@ -160,57 +153,6 @@
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      scales: {
-        y: { min: 0, max: 1023 }
-      },
-      plugins: {
-        annotation: {
-          annotations: {
-            lineaSinLluvia: {
-              type: 'line',
-              yMin: 600,
-              yMax: 600,
-              borderColor: 'gray',
-              borderWidth: 2,
-              label: {
-                content: 'Sin lluvia',
-                enabled: true,
-                display: true,
-                position: 'end',
-                padding: 3
-              }
-            },
-            lineaLluviaLigera: {
-              type: 'line',
-              yMin: 300,
-              yMax: 300,
-              borderColor: 'orange',
-              borderWidth: 2,
-              label: {
-                content: 'Lluvia ligera',
-                enabled: true,
-                display: true,
-                position: 'end',
-                padding: 3
-              }
-            },
-            lineaLluviaIntensa: {
-              type: 'line',
-              yMin: 0,
-              yMax: 0,
-              borderColor: 'green',
-              borderWidth: 2,
-              label: {
-                content: 'Lluvia intensa',
-                enabled: true,
-                display: true,
-                position: 'end',
-                padding: 3
-              }
-            }
-          }
-        }
-      }
     }
   });
   function actualizarGraficosTiempoReal() {
@@ -219,16 +161,27 @@
       .then(data => {
         const ultTemp = data.temperaturas[0];
         const ultHum = data.humedades[0];
-        const ultLluvia = data.lluvias[0];
+        const ultSuelo = data.suelos[0];
+        const ultNivel = data.niveles[0];
 
-        let estadoLluvia;
-        if (ultLluvia > 600) estadoLluvia = "Sin lluvia";
-        else if (ultLluvia > 300) estadoLluvia = "Lluvia ligera";
-        else estadoLluvia = "Lluvia intensa";
+        // Logica para mostrar notificacion de falta de agua
+        const umbralAguaMinimo = 200; // Debe ser el mismo que configuraste en Python
+        const alertaAgua = document.getElementById('alerta-agua');
+        
+        if (ultNivel < umbralAguaMinimo) {
+            alertaAgua.style.display = 'block';
+        } else {
+            alertaAgua.style.display = 'none';
+        }
+        // let estadoLluvia;
+        // if (ultLluvia > 600) estadoLluvia = "Sin lluvia";
+        // else if (ultLluvia > 300) estadoLluvia = "Lluvia ligera";
+        // else estadoLluvia = "Lluvia intensa";
 
         document.querySelector("#tempChart").previousElementSibling.textContent = `Temperatura (${ultTemp} °C)`;
         document.querySelector("#humChart").previousElementSibling.textContent = `Humedad (${ultHum} %)`;
-        document.querySelector("#lluviaChart").previousElementSibling.textContent = `Lluvia (${ultLluvia} - ${estadoLluvia})`;
+        document.querySelector("#sueloChart").previousElementSibling.textContent = `Suelo (${ultSuelo})`;
+        document.querySelector("#nivelChart").previousElementSibling.textContent = `Nivel (${ultNivel})`;
 
         tempChart.data.labels = data.fechas.slice().reverse();
         tempChart.data.datasets[0].data = data.temperaturas.slice().reverse();
@@ -238,9 +191,13 @@
         humChart.data.datasets[0].data = data.humedades.slice().reverse();
         humChart.update();
 
-        lluviaChart.data.labels = data.fechas.slice().reverse();
-        lluviaChart.data.datasets[0].data = data.lluvias.slice().reverse();
-        lluviaChart.update();
+        sueloChart.data.labels = data.fechas.slice().reverse();
+        sueloChart.data.datasets[0].data = data.suelos.slice().reverse();
+        sueloChart.update();
+
+        nivelChart.data.labels = data.fechas.slice().reverse();
+        nivelChart.data.datasets[0].data = data.niveles.slice().reverse();
+        nivelChart.update();
       });
   }
 
@@ -252,20 +209,21 @@
         const tbody = document.querySelector("tbody");
         tbody.innerHTML = "";
         for (let i = 0; i < data.fechas.length; i++) {
-          let estadoLluvia;
-          if (data.lluvias[i] > 600) {
-            estadoLluvia = "Sin lluvia";
-          } else if (data.lluvias[i] > 300) {
-            estadoLluvia = "Lluvia ligera";
-          } else {
-            estadoLluvia = "Lluvia intensa";
-          }
+        //   let estadoLluvia;
+        //   if (data.lluvias[i] > 600) {
+        //     estadoLluvia = "Sin lluvia";
+        //   } else if (data.lluvias[i] > 300) {
+        //     estadoLluvia = "Lluvia ligera";
+        //   } else {
+        //     estadoLluvia = "Lluvia intensa";
+        //   }
 
           const row = `<tr>
           <td>${data.fechas[i]}</td>
           <td>${data.temperaturas[i]}</td>
           <td>${data.humedades[i]}</td>
-          <td>${data.lluvias[i]} - ${estadoLluvia}</td>
+          <td>${data.suelos[i]}</td>
+          <td>${data.niveles[i]}</td>
         </tr>`;
           tbody.innerHTML += row;
         }
@@ -314,6 +272,15 @@
       });
   });
 
+// Evento para encender la bomba
+  document.getElementById("btnActivarBomba").addEventListener("click", () => {
+    fetch('/api/activar_bomba', { method: 'POST' })
+      .then(response => response.json())
+      .then(data => {
+        alert(data.mensaje);
+      })
+      .catch(error => console.error('Error al intentar activar la bomba:', error));
+  });
 </script>
 
 {% endblock %}

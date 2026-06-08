@@ -12,7 +12,8 @@ c.execute('''
         fecha TEXT,
         temperatura REAL,
         humedad REAL,
-        lluvia INTEGER
+        suelo INTEGER,
+        nivel INTEGER
     )
 ''')
 
@@ -30,7 +31,8 @@ config_default = {
     'hum_umbral_max': '70',
     'temp_umbral_min': '10',
     'hum_umbral_min': '10',
-    'lluvia_umbral': '900',
+    'suelo_umbral': '800',
+    'nivel_umbral': '50',
     'correo_destino': 'tucorreo@ejemplo.com'
 }
 
