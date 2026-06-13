@@ -181,7 +181,7 @@
         document.querySelector("#tempChart").previousElementSibling.textContent = `Temperatura (${ultTemp} °C)`;
         document.querySelector("#humChart").previousElementSibling.textContent = `Humedad (${ultHum} %)`;
         document.querySelector("#sueloChart").previousElementSibling.textContent = `Suelo (${ultSuelo})`;
-        document.querySelector("#nivelChart").previousElementSibling.textContent = `Nivel (${ultNivel})`;
+        // document.querySelector("#nivelChart").previousElementSibling.textContent = `Nivel (${ultNivel})`;
 
         tempChart.data.labels = data.fechas.slice().reverse();
         tempChart.data.datasets[0].data = data.temperaturas.slice().reverse();
@@ -195,9 +195,9 @@
         sueloChart.data.datasets[0].data = data.suelos.slice().reverse();
         sueloChart.update();
 
-        nivelChart.data.labels = data.fechas.slice().reverse();
-        nivelChart.data.datasets[0].data = data.niveles.slice().reverse();
-        nivelChart.update();
+        // nivelChart.data.labels = data.fechas.slice().reverse();
+        // nivelChart.data.datasets[0].data = data.niveles.slice().reverse();
+        // nivelChart.update();
       });
   }
 

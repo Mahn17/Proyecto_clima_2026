@@ -256,12 +256,28 @@ def enviar_broadcast():
     puerto = 4210  # Puerto en el que escuchará el ESP
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    
+    # Configuramos un tiempo de espera muy corto para escuchar
+    sock.settimeout(1.0) 
+    
     while True:
         ip = obtener_ip_local()
         mensaje = f'SERVIDOR:http://{ip}:5000/datos'.encode()
         sock.sendto(mensaje, ('<broadcast>', puerto))
-        print(f"Broadcast enviado: {mensaje.decode()}")
-        time.sleep(5)
+        print("Broadcast enviado...")
+        
+        # El servidor espera hasta 5 segundos escuchando si algun ESP le responde
+        tiempo_inicio = time.time()
+        while time.time() - tiempo_inicio < 5.0:
+            try:
+                # Intenta recibir la confirmacion del ESP
+                data, addr = sock.recvfrom(1024)
+                print(f"Confirmacion recibida de {addr[0]}: {data.decode()}")
+            except socket.timeout:
+                # Pasa al siguiente ciclo del while interno si no llego nada en 1 segundo
+                pass
+            except Exception as e:
+                print(f"Error escuchando UDP: {e}")
 
 if __name__ == '__main__':
     threading.Thread(target=enviar_broadcast, daemon=True).start()
