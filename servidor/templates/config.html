@@ -3,33 +3,25 @@
 <h2>Configuración de Umbrales y Correo</h2>
 <form method="post" class="form">
   <div class="mb-3">
-    <label>Temperatura máxima</label>
+    <label>Temperatura máxima (°C)</label>
     <input class="form-control" name="temp_umbral_max" value="{{ config['temp_umbral_max'] }}">
   </div>
   <div class="mb-3">
-    <label>Humedad máxima</label>
+    <label>Humedad máxima (%)</label>
     <input class="form-control" name="hum_umbral_max" value="{{ config['hum_umbral_max'] }}">
   </div>
   <div class="mb-3">
-    <label>Temperatura minima</label>
+    <label>Temperatura minima (°C)</label>
     <input class="form-control" name="temp_umbral_min" value="{{ config['temp_umbral_min'] }}">
   </div>
   <div class="mb-3">
-    <label>Humedad minima</label>
+    <label>Humedad minima (%)</label>
     <input class="form-control" name="hum_umbral_min" value="{{ config['hum_umbral_min'] }}">
   </div>
   <div class="mb-3">
-
-    <!-- <label>Umbral de lluvia</label>
-    <select class="form-control" name="lluvia_umbral">
-      <option value="600" {% if config['lluvia_umbral'] == '600' %}selected{% endif %}>Sin lluvia</option>
-      <option value="300" {% if config['lluvia_umbral'] == '300' %}selected{% endif %}>Lluvia ligera</option>
-      <option value="0" {% if config['lluvia_umbral'] == '0' %}selected{% endif %}>Lluvia intensa</option>
-    </select> -->
-  <label>Umbral de humedad del suelo</label>
-    <input class="form-control" name="suelo_umbral" value="{{ config['suelo_umbral'] }}"> 
-  <label>Umbral de nivel de agua</label>
-    <input class="form-control" name="nivel_umbral" value="{{ config['nivel_umbral'] }}">
+    <label>Umbral mínimo de humedad del suelo (%)</label>
+    <input class="form-control" name="suelo_umbral" type="number" min="0" max="100" step="1" value="{{ config['suelo_umbral'] }}">
+    <div class="form-text">Si la humedad del suelo baja de este porcentaje, el sistema considera regar.</div>
 
   </div>
   <div class="mb-3">

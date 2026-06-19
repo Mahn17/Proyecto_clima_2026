@@ -31,7 +31,7 @@ config_default = {
     'hum_umbral_max': '70',
     'temp_umbral_min': '10',
     'hum_umbral_min': '10',
-    'suelo_umbral': '800',
+    'suelo_umbral': '50',
     'nivel_umbral': '50',
     'correo_destino': 'tucorreo@ejemplo.com'
 }

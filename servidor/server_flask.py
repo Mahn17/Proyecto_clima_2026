@@ -11,11 +11,27 @@ import threading
 import socket
 import time
 
-ultimo_envio = datetime.min  
+# Throttles separados para no mezclar el spam de "sin agua" con el de "umbrales"
+ultimo_envio_alerta = datetime.min
+ultimo_envio_agua = datetime.min
 activar_bomba_flag = False
 app = Flask(__name__)
 
-def guardar_dato(temp, hum, suelo, nivel):
+# Umbral fijo de hardware (resolución del sensor analógico), no se edita desde config
+RESOLUCION_SENSOR_SUELO = 1023
+
+# Valor mínimo del sensor de nivel que indica que el depósito está vacío.
+# Fijo en código (no editable desde /config) porque depende del hardware, no de preferencia del usuario.
+NIVEL_MINIMO_AGUA = 200
+
+
+def humedad_suelo_a_porcentaje(valor_crudo):
+    """Convierte la lectura cruda del sensor (0=muy húmedo, 1023=muy seco) a % de humedad."""
+    porcentaje = ((RESOLUCION_SENSOR_SUELO - valor_crudo) / RESOLUCION_SENSOR_SUELO) * 100
+    return round(max(0, min(100, porcentaje)), 1)
+
+
+def guardar_dato(temp, hum, suelo_pct, nivel):
     conn = sqlite3.connect('sensores.db')
     c = conn.cursor()
 
@@ -23,26 +39,77 @@ def guardar_dato(temp, hum, suelo, nivel):
     fecha_local = datetime.now(zona).strftime('%Y-%m-%d %H:%M:%S')
 
     c.execute('INSERT INTO datos (fecha, temperatura, humedad, suelo, nivel) VALUES (?, ?, ?, ?, ?)',
-              (fecha_local, temp, hum, suelo, nivel))
+              (fecha_local, temp, hum, suelo_pct, nivel))
     conn.commit()
     conn.close()
 
 
-def enviar_correo(temp, hum, suelo, nivel, destinatario):
-    remitente = 'a220203714@unison.mx'
-    asunto = 'Datos del sensor recibidos'
+def obtener_config(clave):
+    conn = sqlite3.connect('sensores.db')
+    c = conn.cursor()
+    c.execute('SELECT valor FROM config WHERE clave = ?', (clave,))
+    resultado = c.fetchone()
+    conn.close()
+    return resultado[0] if resultado else None
 
-    if suelo > 600:
-        estado_suelo = "Sin lluvia"
-    elif suelo > 300:
-        estado_suelo = "Lluvia ligera"
+
+def obtener_config_todo():
+    conn = sqlite3.connect('sensores.db')
+    c = conn.cursor()
+    c.execute('SELECT clave, valor FROM config')
+    configuraciones = dict(c.fetchall())
+    conn.close()
+    return configuraciones
+
+
+def calcular_indice_sequedad(temp, hum, suelo_pct, config):
+    """
+    Índice 0-100 que combina temperatura, humedad ambiental y humedad del suelo (%),
+    usando los umbrales configurables desde /config en vez de números fijos en código.
+    """
+    indice = 0
+
+    temp_max = float(config.get('temp_umbral_max', 35))
+    if temp > temp_max:
+        indice += 30
+    elif temp > temp_max - 5:
+        indice += 20
+    elif temp > temp_max - 10:
+        indice += 10
+
+    hum_min = float(config.get('hum_umbral_min', 30))
+    if hum < hum_min:
+        indice += 30
+    elif hum < hum_min + 20:
+        indice += 15
+
+    # suelo_umbral ahora se interpreta como % mínimo de humedad deseado en el suelo
+    suelo_umbral = float(config.get('suelo_umbral', 30))
+    if suelo_pct < suelo_umbral:
+        indice += 50
+    elif suelo_pct < suelo_umbral + 10:
+        indice += 35
+    elif suelo_pct < suelo_umbral + 20:
+        indice += 20
+
+    return min(indice, 100)
+
+
+def evaluar_riego(temp, hum, suelo_pct, config):
+    indice = calcular_indice_sequedad(temp, hum, suelo_pct, config)
+
+    if indice >= 60:
+        estado = "REGAR"
+    elif indice >= 40:
+        estado = "VIGILAR"
     else:
-        estado_suelo = "Lluvia intensa"
+        estado = "OK"
 
-    zona = pytz.timezone('America/Hermosillo')
-    fecha_local = datetime.now(zona).strftime('%Y-%m-%d %H:%M:%S')
-    
-    cuerpo = f'Fecha: {fecha_local}\nTemperatura: {temp}°C\nHumedad: {hum}%\nHumedad del Suelo: {estado_suelo}\nNivel de agua: {nivel}'
+    return {"indice": indice, "estado": estado}
+
+
+def enviar_correo(asunto, cuerpo, destinatario):
+    remitente = 'a220203714@unison.mx'
 
     mensaje = MIMEText(cuerpo)
     mensaje['Subject'] = asunto
@@ -61,80 +128,119 @@ def enviar_correo(temp, hum, suelo, nivel, destinatario):
         print("Correo enviado")
     except Exception as e:
         print("Error al enviar correo:", e)
-        
-def obtener_config(clave):
-    conn = sqlite3.connect('sensores.db')
-    c = conn.cursor()
-    c.execute('SELECT valor FROM config WHERE clave = ?', (clave,))
-    resultado = c.fetchone()
-    conn.close()
-    return resultado[0] if resultado else None
+
+
+def construir_correo_umbral(temp, hum, suelo_pct, nivel, indice, estado_riego):
+    zona = pytz.timezone('America/Hermosillo')
+    fecha_local = datetime.now(zona).strftime('%Y-%m-%d %H:%M:%S')
+
+    cuerpo = (
+        f"Fecha: {fecha_local}\n"
+        f"Temperatura: {temp}°C\n"
+        f"Humedad ambiental: {hum}%\n"
+        f"Humedad del suelo: {suelo_pct}%\n"
+        f"Nivel de agua: {nivel}\n"
+        f"Índice de sequedad: {indice}% ({estado_riego})"
+    )
+    return "Alerta de umbral - Sensor de riego", cuerpo
+
+
+def construir_correo_sin_agua(temp, hum, suelo_pct, nivel):
+    zona = pytz.timezone('America/Hermosillo')
+    fecha_local = datetime.now(zona).strftime('%Y-%m-%d %H:%M:%S')
+
+    cuerpo = (
+        f"Fecha: {fecha_local}\n"
+        f"Nivel de agua critico: {nivel}\n"
+        f"Temperatura: {temp}°C\n"
+        f"Humedad ambiental: {hum}%\n"
+        f"Humedad del suelo: {suelo_pct}%\n\n"
+        f"El contenedor de agua esta bajo. El riego automatico ha sido suspendido."
+    )
+    return "Alerta critica - Sin agua en el deposito", cuerpo
 
 
 @app.route('/datos', methods=['POST'])
 def recibir():
-    global ultimo_envio
+    global ultimo_envio_alerta
+    global ultimo_envio_agua
     global activar_bomba_flag
 
     dato = request.form.get('dato')
-    if dato:
-        print(f" Dato crudo recibido del ESP8266: '{dato}'")
-        try:
-            # Esperamos algo como: T:24.5,H:60.1,Suelo:400,Nivel:150
-            partes = dato.split(',')
-            temp = float(partes[0].split(':')[1])
-            hum = float(partes[1].split(':')[1])
-            suelo = int(partes[2].split(':')[1])
-            nivel = int(partes[3].split(':')[1])
-
-            guardar_dato(temp, hum, suelo, nivel) # Actualiza tu funcion guardar_dato
-            print(f"Guardado: T={temp} H={hum} S={suelo} N={nivel}")
-
-            # Definir tus umbrales (puedes traerlos de tu config)
-            temp_umbral_max = float(obtener_config('temp_umbral_max'))
-            hum_umbral_max = float(obtener_config('hum_umbral_max'))
-            temp_umbral_min = float(obtener_config('temp_umbral_min'))
-            hum_umbral_min = float(obtener_config('hum_umbral_min'))
-            nivel_minimo_agua = 200 # Ejemplo: Si baja de 200, no hay agua
-            humedad_suelo_minima = 300 # Ejemplo: Si el suelo esta seco, regar
-
-            ahora = datetime.now()
-            tiempo_transcurrido = (ahora - ultimo_envio).total_seconds()
-            
-            respuesta = "OK"
-
-            # 1. Verificar si NO hay agua en el tanque/recipiente
-            if nivel < nivel_minimo_agua:
-                # Enviar correo de alerta (limitado a 1 cada hora para no hacer spam, 3600 segundos)
-                if tiempo_transcurrido >= 3600:
-                    correo = obtener_config('correo_destino')
-                    # Modifica enviar_correo para enviar un mensaje de "Nivel de agua critico"
-                    enviar_correo(temp, hum, suelo, nivel, correo)
-                    ultimo_envio = ahora
-            
-            if temp >= temp_umbral_max or hum >= hum_umbral_max or temp <= temp_umbral_min or hum <= hum_umbral_min or suelo < humedad_suelo_minima and tiempo_transcurrido >= 10:
-                correo = obtener_config('correo_destino')
-                enviar_correo(temp, hum, suelo, nivel, correo)
-                ultimo_envio = ahora
-
-            
-
-            # 2. Verificar si necesita riego automatico (y solo si hay agua disponible)
-            elif suelo < humedad_suelo_minima:
-                respuesta = "ENCENDER_RIEGO"
-
-            # 3. Riego manual por boton del dashboard
-            if activar_bomba_flag:
-                respuesta = "ENCENDER_RIEGO"
-                activar_bomba_flag = False
-                
-            return respuesta, 200
-            
-        except Exception as e:
-            print("Error procesando dato:", e)
-            return "ERROR", 400
-    else:
+    if not dato:
         return "ERROR", 400
+
+    print(f" Dato crudo recibido del ESP8266: '{dato}'")
+    try:
+        # Esperamos algo como: T:24.5,H:60.1,Suelo:400,Nivel:150
+        partes = dato.split(',')
+        temp = float(partes[0].split(':')[1])
+        hum = float(partes[1].split(':')[1])
+        suelo_crudo = int(partes[2].split(':')[1])
+        nivel = int(partes[3].split(':')[1])
+
+        suelo_pct = humedad_suelo_a_porcentaje(suelo_crudo)
+
+        guardar_dato(temp, hum, suelo_pct, nivel)
+        print(f"Guardado: T={temp} H={hum} Suelo={suelo_pct}% N={nivel}")
+
+        config = obtener_config_todo()
+        nivel_minimo_agua = NIVEL_MINIMO_AGUA
+
+        temp_umbral_max = float(config.get('temp_umbral_max', 35))
+        hum_umbral_max = float(config.get('hum_umbral_max', 80))
+        temp_umbral_min = float(config.get('temp_umbral_min', 10))
+        hum_umbral_min = float(config.get('hum_umbral_min', 30))
+
+        ahora = datetime.now()
+        hay_agua = nivel >= nivel_minimo_agua
+
+        resultado_riego = evaluar_riego(temp, hum, suelo_pct, config)
+        indice = resultado_riego["indice"]
+        estado_riego = resultado_riego["estado"]
+
+        respuesta = "OK"
+
+        # 1. Sin agua en el deposito: alerta cada hora, riego automatico suspendido
+        if not hay_agua:
+            tiempo_desde_agua = (ahora - ultimo_envio_agua).total_seconds()
+            if tiempo_desde_agua >= 3600:
+                correo = config.get('correo_destino')
+                if correo:
+                    asunto, cuerpo = construir_correo_sin_agua(temp, hum, suelo_pct, nivel)
+                    enviar_correo(asunto, cuerpo, correo)
+                    ultimo_envio_agua = ahora
+
+        # 2. Umbrales fuera de rango: alerta maximo 1 vez cada 10 minutos
+        fuera_de_umbral = (
+            temp >= temp_umbral_max or temp <= temp_umbral_min or
+            hum >= hum_umbral_max or hum <= hum_umbral_min
+        )
+        if fuera_de_umbral:
+            tiempo_desde_alerta = (ahora - ultimo_envio_alerta).total_seconds()
+            if tiempo_desde_alerta >= 600:
+                correo = config.get('correo_destino')
+                if correo:
+                    asunto, cuerpo = construir_correo_umbral(temp, hum, suelo_pct, nivel, indice, estado_riego)
+                    enviar_correo(asunto, cuerpo, correo)
+                    ultimo_envio_alerta = ahora
+
+        # 3. Riego automatico solo si hay agua disponible y el indice indica REGAR
+        if hay_agua and estado_riego == "REGAR":
+            respuesta = "ENCENDER_RIEGO"
+
+        # 4. Riego manual por boton del dashboard (tiene prioridad, pero respeta nivel de agua)
+        if activar_bomba_flag:
+            if hay_agua:
+                respuesta = "ENCENDER_RIEGO"
+            activar_bomba_flag = False
+
+        return respuesta, 200
+
+    except Exception as e:
+        print("Error procesando dato:", e)
+        return "ERROR", 400
+
 
 @app.route('/dashboard')
 def dashboard():
@@ -167,30 +273,34 @@ def dashboard():
                            tabla=tabla,
                            ultima_actualizacion=ultima_actualizacion)
 
+
 @app.route('/api/activar_bomba', methods=['POST'])
 def api_activar_bomba():
     global activar_bomba_flag
     activar_bomba_flag = True
     return {"mensaje": "Instruccion recibida. La bomba se encendera en el proximo reporte del sensor."}
 
+
 @app.route('/correo-prueba')
 def correo_prueba():
     try:
-        # Datos de prueba
         temp = 35.0
         hum = 75.0
-        suelo = 800
+        suelo_pct = 20.0
         nivel = 50
-
-        enviar_correo(temp, hum, suelo, nivel)
+        config = obtener_config_todo()
+        resultado = evaluar_riego(temp, hum, suelo_pct, config)
+        correo = config.get('correo_destino')
+        asunto, cuerpo = construir_correo_umbral(temp, hum, suelo_pct, nivel, resultado["indice"], resultado["estado"])
+        enviar_correo(asunto, cuerpo, correo)
         return "Correo de prueba enviado con éxito", 200
     except Exception as e:
         return f"Error al enviar correo: {e}", 500
 
+
 @app.route('/')
 def inicio():
     return redirect('/dashboard')
-
 
 
 @app.route('/config', methods=['GET', 'POST'])
@@ -198,14 +308,22 @@ def config():
     conn = sqlite3.connect('sensores.db')
     c = conn.cursor()
     if request.method == 'POST':
-        for clave in ['temp_umbral_max', 'hum_umbral_max', 'temp_umbral_max', 'hum_umbral_max', 'lluvia_umbral', 'correo_destino']:
+        claves = [
+            'temp_umbral_max', 'hum_umbral_max',
+            'temp_umbral_min', 'hum_umbral_min',
+            'suelo_umbral',
+            'correo_destino'
+        ]
+        for clave in claves:
             nuevo_valor = request.form.get(clave)
-            c.execute('UPDATE config SET valor = ? WHERE clave = ?', (nuevo_valor, clave))
+            if nuevo_valor is not None:
+                c.execute('UPDATE config SET valor = ? WHERE clave = ?', (nuevo_valor, clave))
         conn.commit()
     c.execute('SELECT clave, valor FROM config')
     configuraciones = dict(c.fetchall())
     conn.close()
     return render_template('config.html', config=configuraciones)
+
 
 @app.route('/api/datos')
 def api_datos():
@@ -241,6 +359,7 @@ def api_datos():
         "pagina": pagina
     }
 
+
 def obtener_ip_local():
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -252,20 +371,21 @@ def obtener_ip_local():
         s.close()
     return ip
 
+
 def enviar_broadcast():
     puerto = 4210  # Puerto en el que escuchará el ESP
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    
+
     # Configuramos un tiempo de espera muy corto para escuchar
-    sock.settimeout(1.0) 
-    
+    sock.settimeout(1.0)
+
     while True:
         ip = obtener_ip_local()
         mensaje = f'SERVIDOR:http://{ip}:5000/datos'.encode()
         sock.sendto(mensaje, ('<broadcast>', puerto))
         print("Broadcast enviado...")
-        
+
         # El servidor espera hasta 5 segundos escuchando si algun ESP le responde
         tiempo_inicio = time.time()
         while time.time() - tiempo_inicio < 5.0:
@@ -278,6 +398,7 @@ def enviar_broadcast():
                 pass
             except Exception as e:
                 print(f"Error escuchando UDP: {e}")
+
 
 if __name__ == '__main__':
     threading.Thread(target=enviar_broadcast, daemon=True).start()

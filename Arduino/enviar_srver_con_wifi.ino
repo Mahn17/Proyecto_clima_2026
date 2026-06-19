@@ -21,13 +21,18 @@ bool buscarServidor(String& ip_destino){
     int packetSize = udp.parsePacket();
     if(packetSize){
       char buffer[100];
-      udp.read(buffer, sizeof(buffer));
+      // Leemos dejando 1 espacio libre para el tapón de cierre
+      int len = udp.read(buffer, sizeof(buffer) - 1); 
+      if (len > 0) {
+        buffer[len] = '\0'; // Agregamos el fin de cadena para cortar la basura de la RAM
+      }
       String mensaje = String(buffer);
+
       Serial.println("Mensaje recibido: " + mensaje);
 
       if(mensaje.startsWith("SERVIDOR:")){
         ip_destino = mensaje.substring(9);
-        
+        ip_destino.trim(); // Limpia cualquier salto de línea o espacio invisible
         // MODIFICACION: Enviar confirmacion de recibido al servidor por UDP
         udp.beginPacket(udp.remoteIP(), udp.remotePort());
         udp.write("IP_RECIBIDA_POR_ESP");
@@ -101,7 +106,8 @@ void setup() {
 void loop() {
   if (Serial.available()) {
     String linea = Serial.readStringUntil('\n');  // Recibe línea de Arduino
-
+    linea.trim();
+    
     if (WiFi.status() == WL_CONNECTED) {
       HTTPClient http;
       WiFiClient client;
